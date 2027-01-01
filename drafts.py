@@ -30,7 +30,7 @@ def restore_job(job, store, path):
             recipe[k] = int(job[k])
     if not 1 <= recipe.get("second_pass_steps",4) <= recipe.get("second_pass_details",20) <= 100:
         raise ValueError("Require 1 <= second_pass_steps <= second_pass_details <= 100")
-    return dict(recipe, diagnostic="final_minimax", draft_id=job["draft_id"],
+    return dict(recipe, expires_at=meta["expires_at"], diagnostic="final_minimax", draft_id=job["draft_id"],
                 save_private=True, selected_frame=meta["frame"])
 
 

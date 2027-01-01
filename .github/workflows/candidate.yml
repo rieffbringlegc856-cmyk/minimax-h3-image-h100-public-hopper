@@ -1,0 +1,45 @@
+name: Publish image candidate
+on:
+  push:
+    branches: [candidate/image-api]
+    paths: ['.github/workflows/candidate.yml']
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    if: github.ref == 'refs/heads/candidate/image-api'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WORKER_REPO: ${{ secrets.DOCKERHUB_USERNAME }}/minimax-h3-image-h100-hopper
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check diagnostic code
+        run: |
+          bash -n start.sh
+          python3 -m py_compile candidate.py drafts.py h3_state.py private_store.py vae_diagnostic_nodes.py diagnostics.py rp_handler.py minimax_s3_loader.py
+          python3 -m pip install --user numpy pillow
+          python3 -m unittest discover -v
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish candidate only
+        id: publish
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.candidate
+          platforms: linux/amd64
+          build-args: WORKER_REPO=${{ env.WORKER_REPO }}
+          push: true
+          provenance: false
+          tags: ${{ env.WORKER_REPO }}:candidate
+      - name: Verify published digest
+        env:
+          EXPECTED: ${{ steps.publish.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect "$WORKER_REPO:candidate" | grep -F "$EXPECTED"

@@ -108,45 +108,13 @@ def get_history(prompt_id):
         return {}
 
 def handler(event):
-    job_input = event.get("input", {})
-    from h3_state import state_path
-    from drafts import restore_job
-    from private_store import PrivateStore, StorageError
-    import uuid
-    job_input = dict(job_input)
-    job_input.pop("selected_frame", None)
-    mode = job_input.get("diagnostic", job_input.get("mode"))
-    if mode == "final_krea":
-        mode = "krea"
-    job_input["diagnostic"] = mode
-    transfer = "diag_" + uuid.uuid4().hex
-    path = state_path(transfer)
-    store = None
-    try:
-        if mode in ("draft", "final_minimax") or "source_key" in job_input:
-            job_input["save_private"] = True
-            store = PrivateStore(transfer)
-            if "source_key" in job_input:
-                if mode != "krea" or job_input.get("image_urls"):
-                    raise ValueError("source_key requires krea without image_urls")
-                path.with_suffix(".png").write_bytes(store.png(job_input["source_key"]))
-            if mode == "final_minimax":
-                job_input = restore_job(job_input, store, path)
-            if mode == "draft":
-                job_input.setdefault("seed", time.time_ns() % (2**53))
-                if not 1 <= int(job_input.get("steps",job_input.get("first_pass_steps",10))) <= 50:
-                    raise ValueError("Invalid draft steps")
-        return execute_job(job_input, transfer, store)
-    except StorageError as exc:
-        return dict(status="error", message=str(exc))
-    finally:
-        path.unlink(missing_ok=True)
-        path.with_suffix(".png").unlink(missing_ok=True)
+    from candidate import serve
+    return serve(event, execute_job)
 
 
 def execute_job(job_input, transfer, store):
-    if job_input.get("diagnostic") not in ("vae", "stages", "krea", "draft", "final_minimax"):
-        return {"status": "error", "message": "Specify diagnostic: vae, stages, krea, draft or final_minimax"}
+    if job_input.get("diagnostic") not in ("draft","final_minimax","krea","full"):
+        return {"status": "error", "message": "Invalid mode"}
     
     with open("image_api_ready.json", "r", encoding="utf-8") as f:
         wf = json.load(f)
@@ -331,7 +299,7 @@ def execute_job(job_input, transfer, store):
     if "9749:164" in wf and "inputs" in wf["9749:164"]:
         wf["9749:164"]["inputs"]["sage_attention"] = "disabled"
 
-    if job_input["diagnostic"] in ("krea", "stages"):
+    if job_input["diagnostic"] in ("krea", "full"):
         for key, field in (("9821", "text"), ("9818", "prompt")):
             wf["9835:"+key]["inputs"][field] = job_input.get("krea_prompt", prompt_text)
         noise = job_input.get("krea_add_noise", False)

@@ -37,7 +37,7 @@ def measure(image):
 def graph(source, job, folder):
     wf = deepcopy(source)
     mode = job["diagnostic"]
-    if mode not in ("vae", "krea", "stages", "draft", "final_minimax"):
+    if mode not in ("vae", "krea", "stages", "draft", "final_minimax", "full"):
         raise ValueError("Invalid diagnostic mode")
     precision = job.get("vae_precision", "default")
     if precision not in ("default", "fp32", "fp16", "bf16"):
@@ -98,7 +98,9 @@ def graph(source, job, folder):
             save("03_source", ["7",0])
             extra = key
         return connected(wf, labels, extra)
-    if mode == "stages":
+    if mode == "full":
+        pixels = ["9644", 0]
+    elif mode == "stages":
         # Follow the actual winning index from the second pass in both earlier previews.
         frame = job.get("frame_index")
         if frame is not None:
@@ -115,6 +117,12 @@ def graph(source, job, folder):
             pixels = add("H3PrivatePNG", run_id=folder)
         for key, field in (("9812", "image"), ("9819", "source_image"), ("9818", "image")):
             wf["9835:" + key]["inputs"][field] = pixels
+    if job.get("_candidate"):
+        output = pixels
+        if job["enable_krea_refiner"]:
+            output = ["9835:9814" if job["krea_color_match"] else "9835:9813", 0]
+        save("result", output)
+        return connected(wf, labels, output[0])
     save("03_source", pixels)
     vae = ["9749:163", 0]
     tiled = ["9835:9822", 0]
@@ -208,7 +216,10 @@ def single(source, job, queue, history, root, transfer=None, store=None):
                 if path.parent != directory:
                     raise ValueError("Invalid diagnostic output")
                 with Image.open(path) as im:
-                    result[name] = measure(im)
+                    if job.get("_candidate"):
+                        result[name] = dict(width=im.width, height=im.height)
+                    else:
+                        result[name] = measure(im)
                     if store:
                         result[name]["key"] = store.image(name, im)
                     if roi:
@@ -233,10 +244,10 @@ def single(source, job, queue, history, root, transfer=None, store=None):
                 from h3_state import state_path
                 key = next(k for k,v in wf.items() if v["class_type"] == "H3DraftSave")
                 frame = int(item["outputs"][key]["frame_index"][0])
-                response.update(export_state(job, store, state_path(folder), frame, folder))
+                response.update(export_state(job, getattr(store, "state", store), state_path(folder), frame, folder))
             if job["diagnostic"] == "final_minimax":
                 response.update(draft_id=job["draft_id"], frame_index=job["selected_frame"])
-            if store:
+            if store and not job.get("_candidate"):
                 response["manifest_key"] = store.manifest(response)
             return response
         except StorageError as exc:
