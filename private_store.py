@@ -77,3 +77,28 @@ class PrivateStore:
                   for name, stage in result["stages"].items()}
         return self.put("manifest.json", json.dumps(dict(result, stages=stages),
                         allow_nan=False, indent=2).encode(), "application/json")
+
+    def read(self, key, limit):
+        try:
+            obj = self.client.get_object(Bucket=self.bucket, Key=key)
+            stream = obj["Body"]
+            try:
+                data = stream.read(limit+1)
+                if len(data) > limit:
+                    raise StorageError("Object exceeds size limit")
+                return data
+            finally:
+                stream.close()
+        except StorageError:
+            raise
+        except Exception:
+            raise StorageError("Object unavailable. Check key, expiry and GetObject permission") from None
+
+    def base(self):
+        return self.prefix.rsplit("/", 2)[0] + "/"
+
+    def png(self, key):
+        pattern = re.escape(self.base()) + r"diag_[0-9a-f]{32}/(?:01_first|02_upscaled|03_source|04_plain_vae|04_tiled_vae|05_krea_raw|06_color)\.png"
+        if not isinstance(key, str) or not re.fullmatch(pattern, key):
+            raise StorageError("Expected a diagnostic PNG key under the configured prefix")
+        return self.read(key, 64*1024**2)

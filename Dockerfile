@@ -50,6 +50,8 @@ COPY minimax_s3_loader.py /workspace/ComfyUI/custom_nodes/MiniMax_S3_Loader/__in
 # Переносим скрипты хэндлера, воркфлоу и старта
 WORKDIR /workspace/ComfyUI
 COPY image_api_ready.json /workspace/ComfyUI/image_api_ready.json
+COPY drafts.py h3_state.py /workspace/ComfyUI/
+COPY h3_state.py /workspace/ComfyUI/custom_nodes/h3_state.py
 COPY vae_diagnostic_nodes.py /workspace/ComfyUI/custom_nodes/vae_diagnostic_nodes.py
 COPY private_store.py /workspace/ComfyUI/private_store.py
 COPY diagnostics.py /workspace/ComfyUI/diagnostics.py

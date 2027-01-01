@@ -37,7 +37,7 @@ def measure(image):
 def graph(source, job, folder):
     wf = deepcopy(source)
     mode = job["diagnostic"]
-    if mode not in ("vae", "krea", "stages"):
+    if mode not in ("vae", "krea", "stages", "draft", "final_minimax"):
         raise ValueError("Invalid diagnostic mode")
     precision = job.get("vae_precision", "default")
     if precision not in ("default", "fp32", "fp16", "bf16"):
@@ -56,9 +56,9 @@ def graph(source, job, folder):
         raise ValueError("Use a list of up to nine Yandex Object Storage HTTPS URLs")
     if pattern and refs:
         raise ValueError("Choose a pattern or a source PNG")
-    if not pattern and mode != "stages" and len(refs) != 1:
+    if not pattern and mode in ("vae","krea") and "source_key" not in job and len(refs) != 1:
         raise ValueError("Supply exactly one source PNG")
-    if mode != "vae" and job.get("enable_krea_refiner", True) is not True:
+    if mode in ("stages","krea") and job.get("enable_krea_refiner", True) is not True:
         raise ValueError("Krea sampling must be enabled")
     if mode == "stages" and "seed" not in job:
         raise ValueError("A fixed seed is required")
@@ -81,6 +81,23 @@ def graph(source, job, folder):
                        manual_index=frame, recommended_index=[frames[0], 3])
         return add("H3ImageFrameSelector", **options)
 
+    if mode in ("draft", "final_minimax"):
+        if precision != "default":
+            raise ValueError("Qwen precision does not apply to MiniMax")
+        if mode == "draft":
+            wf["6"]["inputs"]["samples"] = ["9617", 0]
+            save("01_first", ["7", 0])
+            extra = add("H3DraftSave", run_id=folder, latent=["9617",0],
+                        positive=["9618",0], negative=["9621",0], frame=["7",2])[0]
+        else:
+            wf["9598:143"]["inputs"]["item_1"] = "unused"  # preserve list indices without CLIP
+            key = add("H3DraftLoad", run_id=folder)[0]
+            wf["9836"]["inputs"]["av_latent"] = [key,0]
+            wf["9645"]["inputs"].update(positive=[key,1],negative=[key,2])
+            wf["7"]["inputs"].update(strategy="manual_index",manual_index=[key,3])
+            save("03_source", ["7",0])
+            extra = key
+        return connected(wf, labels, extra)
     if mode == "stages":
         # Follow the actual winning index from the second pass in both earlier previews.
         frame = job.get("frame_index")
@@ -94,6 +111,8 @@ def graph(source, job, folder):
         pixels = ["9644", 0]
     else:
         pixels = add("DiagnosticPattern", pattern=pattern) if pattern else ["4", 0]
+        if "source_key" in job:
+            pixels = add("H3PrivatePNG", run_id=folder)
         for key, field in (("9812", "image"), ("9819", "source_image"), ("9818", "image")):
             wf["9835:" + key]["inputs"][field] = pixels
     save("03_source", pixels)
@@ -108,6 +127,10 @@ def graph(source, job, folder):
         save("05_krea_raw", ["9835:9813", 0])
         save("06_color", ["9835:9814", 0])
 
+    return connected(wf, labels, add("DiagnosticVAEReport", vae=vae, run_id=folder)[0])
+
+
+def connected(wf, labels, extra):
     # Submit only nodes connected to our outputs. In particular, exclude original SaveImage.
     live = {}
 
@@ -119,15 +142,15 @@ def graph(source, job, folder):
             if isinstance(v, list) and len(v) == 2 and isinstance(v[0], str):
                 visit(v[0])
 
-    visit(add("DiagnosticVAEReport", vae=vae, run_id=folder)[0])
+    visit(extra)
     for key in labels:
         visit(key)
     return live, labels
 
 
-def run(source, job, queue, history, root):
+def run(source, job, queue, history, root, transfer=None, store=None):
     if job.get("vae_precision") != "all":
-        return single(source, job, queue, history, root)
+        return single(source, job, queue, history, root, transfer, store)
     if job["diagnostic"] != "vae" or job.get("crop") is not None:
         raise ValueError("all only supports vae without inline crops")
     runs = {}
@@ -139,8 +162,8 @@ def run(source, job, queue, history, root):
     return dict(status="success", runs=runs)
 
 
-def single(source, job, queue, history, root):
-    folder = "diag_" + uuid.uuid4().hex
+def single(source, job, queue, history, root, transfer=None, store=None):
+    folder = transfer or "diag_" + uuid.uuid4().hex
     directory = Path(root).resolve() / folder
     wf, labels = graph(source, job, folder)
     roi = job.get("crop")
@@ -151,7 +174,7 @@ def single(source, job, queue, history, root):
             raise ValueError("crop must be normalized [left, top, right, bottom]")
     start = time.monotonic()
     try:
-        store = PrivateStore(folder) if job.get("save_private") else None
+        store = (store or PrivateStore(folder)) if job.get("save_private") else None
     except StorageError as exc:
         return dict(status="error", message=str(exc))
     try:
@@ -170,8 +193,8 @@ def single(source, job, queue, history, root):
                 return dict(status="error", prompt_id=pid, message="ComfyUI execution failed",
                             failed_node=wf.get(str(failed[-1]), {}).get("class_type") if failed else None)
             graph_seconds = round(time.monotonic() - start, 2)
-            report_id = next(k for k,v in wf.items() if v["class_type"] == "DiagnosticVAEReport")
-            runtime = json.loads(item["outputs"][report_id]["precision_report"][0])
+            report_id = next((k for k,v in wf.items() if v["class_type"] == "DiagnosticVAEReport"), None)
+            runtime = json.loads(item["outputs"][report_id]["precision_report"][0]) if report_id else {}
             precision = job.get("vae_precision", "default")
             expected = {"fp32": "torch.float32", "fp16": "torch.float16", "bf16": "torch.bfloat16"}
             if precision in expected and runtime["vae_dtype"] != expected[precision]:
@@ -205,6 +228,14 @@ def single(source, job, queue, history, root):
                             seed=wf["9640"]["inputs"]["seed"] if "9640" in wf else kseed,
                             krea_seed=kseed, graph_and_preflight_seconds=graph_seconds,
                             elapsed_seconds=round(time.monotonic() - start, 2))
+            if job["diagnostic"] == "draft":
+                from drafts import export_state
+                from h3_state import state_path
+                key = next(k for k,v in wf.items() if v["class_type"] == "H3DraftSave")
+                frame = int(item["outputs"][key]["frame_index"][0])
+                response.update(export_state(job, store, state_path(folder), frame, folder))
+            if job["diagnostic"] == "final_minimax":
+                response.update(draft_id=job["draft_id"], frame_index=job["selected_frame"])
             if store:
                 response["manifest_key"] = store.manifest(response)
             return response

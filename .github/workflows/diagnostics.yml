@@ -19,7 +19,7 @@ jobs:
       - name: Check diagnostic code
         run: |
           bash -n start.sh
-          python3 -m py_compile private_store.py vae_diagnostic_nodes.py diagnostics.py rp_handler.py minimax_s3_loader.py
+          python3 -m py_compile drafts.py h3_state.py private_store.py vae_diagnostic_nodes.py diagnostics.py rp_handler.py minimax_s3_loader.py
           python3 -m pip install --user numpy pillow
           python3 -m unittest discover -v
       - uses: docker/setup-buildx-action@v3
