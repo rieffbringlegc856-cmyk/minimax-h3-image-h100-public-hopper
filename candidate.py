@@ -18,14 +18,19 @@ PROMPT = ("Professional portrait photography, natural human skin texture, subtle
 
 
 class Gallery(PrivateStore):
-    def __init__(self, owner, transfer):
+    def __init__(self, owner):
         self.bucket = os.getenv("IMAGE_S3_BUCKET", "").strip()
         if (not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", self.bucket)
                 or self.bucket == os.getenv("DIAG_S3_BUCKET", "").strip()):
             raise StorageError("Configure IMAGE_S3_BUCKET separately from DIAG_S3_BUCKET")
         self.root = f"users/user_{owner}/"
-        self.prefix = self.root + "output/" + transfer + "/"
+        self.prefix = self.root + "output/"
         self.client = connect()
+
+    def image(self, name, image):
+        # The site's archive_worker_result recognizes only a flat 32-hex PNG.
+        # Use a fresh identifier independent of the private draft capability.
+        return super().image(uuid.uuid4().hex, image)
 
     def png(self, key):
         if (not isinstance(key, str) or not key.startswith(self.root + "output/")
@@ -90,7 +95,7 @@ def serve(event, execute):
     try:
         owner,j=prepare(event.get("input"))
         mode=j["diagnostic"]
-        gallery=Gallery(owner,run)
+        gallery=Gallery(owner)
         if mode in ("draft","final_minimax"):
             state=PrivateStore("users/"+owner+"/"+run)
             if mode=="final_minimax":
@@ -115,9 +120,13 @@ def serve(event, execute):
             "status","prompt_id","draft_id","frame_index","expires_at","krea_seed")}
         if mode=="final_minimax":
             out["expires_at"]=j["expires_at"]
+        key=image["key"]
+        filename=key.rsplit("/",1)[1]
+        url=f"{ENDPOINT}/{gallery.bucket}/{quote(key)}"
+        entry=dict(filename=filename,s3_key=key,url=url,upload_error=None)
         return dict(out,mode=mode,seed=j["seed"],settings=settings,
                     elapsed_seconds=round(time.monotonic()-start,2),
-                    url=f"{ENDPOINT}/{gallery.bucket}/{quote(image['key'])}",**image)
+                    url=url,image_url=url,filename=filename,s3_key=key,images=[entry],**image)
     except (ValueError,StorageError) as exc:
         return dict(status="error",message=str(exc)[:250])
     except Exception:

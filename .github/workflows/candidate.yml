@@ -2,7 +2,7 @@ name: Publish image candidate
 on:
   push:
     branches: [candidate/image-api]
-    paths: ['.github/workflows/candidate.yml']
+    paths: ['.github/workflows/candidate.yml', '*.py', 'Dockerfile.candidate', 'image_api_ready.json', 'start.sh']
 permissions:
   contents: read
 jobs:
@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check diagnostic code
+      - name: Check candidate code
         run: |
           bash -n start.sh
           python3 -m py_compile candidate.py drafts.py h3_state.py private_store.py vae_diagnostic_nodes.py diagnostics.py rp_handler.py minimax_s3_loader.py

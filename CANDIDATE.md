@@ -10,3 +10,6 @@ Each example below is the input object inside a RunPod request.
 - Krea: {"user_id":1,"mode":"krea","source_key":"<key>","krea_keep_likeness":true} accepts own output PNG or instead image_urls with one Yandex Storage HTTPS image. Prior diagnostic IDs are isolated.
 
 Defaults: first pass 10 steps, MiniMax and Krea 80 details / 4 steps, Krea add noise on, keep likeness off, color match 0. Supply krea_prompt to override the portrait preset. Results include key, url, width, height, seed, settings and elapsed_seconds. Draft expiry is Unix seconds. The returned URL is unsigned.
+
+## Gallery numbering
+The backend owns the UTC sequence per user, date and model label. Every mode writes users/user_<id>/output/<32 lowercase hex>.png and returns image_url and images[0].url alongside key and url. On saving the message the site runs archive_worker_result and reserves the final name in its database. Use the archived key for later Krea jobs because the temporary object is removed. Direct RunPod tests leave the UUID filename and do not consume a site number.

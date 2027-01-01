@@ -59,7 +59,12 @@ class Candidate(unittest.TestCase):
             krea=False
             draft=call("draft",seed=23)
             self.assertEqual(draft["status"],"success",draft)
+            self.assertRegex(draft["key"],r"^users/user_1/output/[a-f0-9]{32}\.png$")
+            self.assertEqual(draft["url"],draft["image_url"])
+            self.assertEqual(draft["images"][0]["s3_key"],draft["key"])
+            self.assertEqual(draft["filename"],draft["key"].split("/")[-1])
             did=draft["draft_id"]
+            self.assertNotIn(did[5:],draft["key"])
             self.assertEqual(call("final_minimax",2,draft_id=did)["status"],"error")
             final=call("final_minimax",draft_id=did)
             self.assertEqual(final["seed"],23,final)
@@ -70,5 +75,10 @@ class Candidate(unittest.TestCase):
             self.assertEqual(call("krea",source_key=final["key"])["status"],"success")
             self.assertEqual(call("krea",image_urls=["https://storage.yandexcloud.net/gallery/x.png"])["status"],"success")
             self.assertEqual(sum(b=="gallery" for b,k in objects),6)
-            self.assertTrue(all(k.endswith(".png") for b,k in objects if b=="gallery"))
+            for b,k in objects:
+                if b=="gallery":
+                    self.assertRegex(k,r"^users/user_1/output/[a-f0-9]{32}\.png$")
+            archived="users/user_1/output/01.01.2027 - 23:17 - MiniMax H3 + Krea 2 - 0001.png"
+            objects["gallery",archived]=objects.pop(("gallery",final["key"]))
+            self.assertEqual(call("krea",source_key=archived)["status"],"success")
             self.assertTrue(any(b=="private" and k.endswith("state.safetensors") for b,k in objects))
