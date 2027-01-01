@@ -4,8 +4,6 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
-import uuid
-import boto3
 import runpod
 import torch
 
@@ -37,11 +35,6 @@ COMFY_URL = "http://127.0.0.1:8188"
 LOG_PATH = "/workspace/comfyui.log"
 COMFY_OUTPUT_DIR = "/workspace/ComfyUI/output"
 
-S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "https://storage.yandexcloud.net")
-S3_BUCKET_NAME = os.environ.get("S3_BUCKET_NAME", "")
-S3_ACCESS_KEY = os.environ.get("S3_ACCESS_KEY", "")
-S3_SECRET_KEY = os.environ.get("S3_SECRET_KEY", "")
-
 def ensure_comfyui_ready():
     print("=== [INIT] Checking models symlink ===", flush=True)
     if os.path.exists("/runpod-volume/ComfyUI/models"):
@@ -66,7 +59,7 @@ def ensure_comfyui_ready():
     print("=== [INIT] Starting ComfyUI process in background (Fast H100 VRAM mode)... ===", flush=True)
     log_file = open(LOG_PATH, "w", encoding="utf-8")
     proc = subprocess.Popen(
-        ["python", "-u", "main.py", "--listen", "127.0.0.1", "--port", "8188"],
+        ["python", "-u", "main.py", "--disable-metadata", "--listen", "127.0.0.1", "--port", "8188"],
         cwd="/workspace/ComfyUI",
         stdout=log_file,
         stderr=subprocess.STDOUT
@@ -91,39 +84,6 @@ def ensure_comfyui_ready():
 
     raise TimeoutError("ComfyUI startup timed out")
 
-def upload_file_to_s3(local_path, s3_key, content_type="image/png"):
-    try:
-        session = boto3.session.Session()
-        s3_client = session.client(
-            service_name='s3',
-            endpoint_url=S3_ENDPOINT_URL,
-            aws_access_key_id=S3_ACCESS_KEY,
-            aws_secret_access_key=S3_SECRET_KEY,
-            region_name='ru-central1'
-        )
-        s3_client.upload_file(
-            Filename=local_path,
-            Bucket=S3_BUCKET_NAME,
-            Key=s3_key,
-            ExtraArgs={'ContentType': content_type}
-        )
-        file_url = f"https://storage.yandexcloud.net/{S3_BUCKET_NAME}/{s3_key}"
-        return file_url, None
-    except Exception as e:
-        err_msg = f"{type(e).__name__}: {str(e)}"
-        print(f"[ERROR] S3 Upload failed: {err_msg}", flush=True)
-        return None, err_msg
-
-def get_comfy_logs(tail_lines=60):
-    if not os.path.exists(LOG_PATH):
-        return "Log file not found."
-    try:
-        with open(LOG_PATH, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
-            return "".join(lines[-tail_lines:])
-    except Exception as e:
-        return f"Error reading log: {e}"
-
 def queue_prompt(prompt_workflow):
     p = {"prompt": prompt_workflow}
     data = json.dumps(p).encode('utf-8')
@@ -133,23 +93,24 @@ def queue_prompt(prompt_workflow):
         headers={'Content-Type': 'application/json'}
     )
     try:
-        with urllib.request.urlopen(req) as response:
+        with urllib.request.urlopen(req, timeout=30) as response:
             return json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as e:
         error_body = e.read().decode('utf-8', errors='replace')
         print("=== COMFYUI REJECTED WORKFLOW (400) ===", flush=True)
-        print(error_body, flush=True)
-        raise RuntimeError(f"ComfyUI Validation Error: {error_body}")
+        raise RuntimeError("ComfyUI rejected diagnostic workflow") from None
 
 def get_history(prompt_id):
     try:
-        with urllib.request.urlopen(f"{COMFY_URL}/history/{prompt_id}") as response:
+        with urllib.request.urlopen(f"{COMFY_URL}/history/{prompt_id}", timeout=10) as response:
             return json.loads(response.read().decode('utf-8'))
     except Exception:
         return {}
 
 def handler(event):
     job_input = event.get("input", {})
+    if job_input.get("diagnostic") not in ("vae", "stages", "krea"):
+        return {"status": "error", "message": "Specify diagnostic: vae, stages or krea"}
     
     with open("image_api_ready.json", "r", encoding="utf-8") as f:
         wf = json.load(f)
@@ -334,66 +295,9 @@ def handler(event):
     if "9749:164" in wf and "inputs" in wf["9749:164"]:
         wf["9749:164"]["inputs"]["sage_attention"] = "disabled"
 
-    queued = queue_prompt(wf)
-    prompt_id = queued.get("prompt_id")
-    if not prompt_id:
-        return {"status": "error", "message": "Failed to queue workflow", "raw": queued}
+    from diagnostics import run
+    return run(wf, job_input, queue_prompt, get_history, COMFY_OUTPUT_DIR)
 
-    max_wait = 1500
-    start_time = time.time()
-    
-    while time.time() - start_time < max_wait:
-        history = get_history(prompt_id)
-        if prompt_id in history:
-            job_data = history[prompt_id]
-            outputs = job_data.get("outputs", {})
-            status_info = job_data.get("status", {})
-            
-            save_node_out = outputs.get("8", {})
-            raw_images = save_node_out.get("images", [])
-            
-            uploaded_images = []
-            for item in raw_images:
-                filename = item.get("filename")
-                subfolder = item.get("subfolder", "")
-                if filename:
-                    local_filepath = os.path.join(COMFY_OUTPUT_DIR, subfolder, filename)
-                    ext = os.path.splitext(filename)[1] or ".png"
-                    unique_name = f"{uuid.uuid4().hex}{ext}"
-                    s3_key = f"users/user_{user_id}/output/{unique_name}"
-                    
-                    if os.path.exists(local_filepath):
-                        s3_url, upload_err = upload_file_to_s3(local_filepath, s3_key, content_type="image/png")
-                        uploaded_images.append({
-                            "filename": filename,
-                            "s3_key": s3_key,
-                            "url": s3_url,
-                            "upload_error": upload_err
-                        })
-                    else:
-                        uploaded_images.append({
-                            "filename": filename,
-                            "error": f"File not found on disk: {local_filepath}"
-                        })
-            
-            comfy_stdout = get_comfy_logs(80)
-            
-            return {
-                "status": "success" if uploaded_images else "incomplete_or_failed",
-                "prompt_id": prompt_id,
-                "execution_status": status_info,
-                "outputs": outputs,
-                "images": uploaded_images,
-                "image_url": uploaded_images[0]["url"] if uploaded_images and "url" in uploaded_images[0] else None,
-                "comfy_console_log": comfy_stdout
-            }
-        time.sleep(1)
-
-    return {
-        "status": "timeout", 
-        "prompt_id": prompt_id,
-        "comfy_console_log": get_comfy_logs(80)
-    }
 
 if __name__ == "__main__":
     ensure_comfyui_ready()

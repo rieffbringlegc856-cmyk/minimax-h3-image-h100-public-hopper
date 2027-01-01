@@ -131,7 +131,7 @@ except Exception as e:
 
 # 4. Запуск ComfyUI в фоне (БЕЗ --novram, все модели остаются в 80GB VRAM H100)
 cd /workspace/ComfyUI
-python -u main.py --listen 127.0.0.1 --port 8188 > /workspace/comfyui.log 2>&1 &
+python -u main.py --disable-metadata --listen 127.0.0.1 --port 8188 > /workspace/comfyui.log 2>&1 &
 COMFY_PID=$!
 
 echo "Waiting for ComfyUI and custom nodes to initialize (PID: $COMFY_PID)..."

@@ -127,7 +127,6 @@ class MiniMax_S3_BatchLoader:
     CATEGORY = "MiniMax/Serverless"
 
     def _download_bytes(self, url):
-        print(f"[MiniMax_S3] Скачивание: {url}", flush=True)
         res = requests.get(url.strip(), timeout=30)
         res.raise_for_status()
         return io.BytesIO(res.content)
@@ -158,7 +157,7 @@ class MiniMax_S3_BatchLoader:
             try:
                 refs["pictures"].append(self._load_image(url))
             except Exception as e:
-                print(f"[MiniMax_S3] Ошибка скачивания картинки {url}: {e}", flush=True)
+                raise RuntimeError("Required diagnostic image unavailable") from None
 
         print(f"=== [MiniMax_S3] Успешно загружено картинок в память: {len(refs['pictures'])} ===", flush=True)
         return (refs,)
