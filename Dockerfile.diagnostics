@@ -3,6 +3,7 @@
 ARG WORKER_REPO
 FROM ${WORKER_REPO}@sha256:a01e6ed02eeed322e932701f6b03d372b1cadc15694ccd21f4c1fc857d7434fd
 COPY --link minimax_s3_loader.py /workspace/ComfyUI/custom_nodes/MiniMax_S3_Loader/__init__.py
-COPY --link diagnostics.py rp_handler.py image_api_ready.json /workspace/ComfyUI/
+COPY --link vae_diagnostic_nodes.py /workspace/ComfyUI/custom_nodes/vae_diagnostic_nodes.py
+COPY --link private_store.py diagnostics.py rp_handler.py image_api_ready.json /workspace/ComfyUI/
 COPY --link --chmod=0755 start.sh /workspace/ComfyUI/start.sh
 CMD ["/workspace/ComfyUI/start.sh"]

@@ -48,6 +48,8 @@ class TestDiagnostics(unittest.TestCase):
             results = {}
             def queue(wf):
                 for k, v in wf.items():
+                    if v["class_type"] == "DiagnosticVAEReport":
+                        results[k] = {"precision_report": [json.dumps({"vae_dtype":"torch.float32"})]}
                     if v["class_type"] == "SaveImage":
                         path = Path(root, v["inputs"]["filename_prefix"] + ".png")
                         path.parent.mkdir(exist_ok=True)

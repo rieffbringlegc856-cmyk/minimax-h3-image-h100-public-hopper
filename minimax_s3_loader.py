@@ -127,7 +127,9 @@ class MiniMax_S3_BatchLoader:
     CATEGORY = "MiniMax/Serverless"
 
     def _download_bytes(self, url):
-        res = requests.get(url.strip(), timeout=30)
+        res = requests.get(url.strip(), timeout=30, allow_redirects=False)
+        if res.is_redirect:
+            raise ValueError("Redirect not allowed")
         res.raise_for_status()
         return io.BytesIO(res.content)
 
